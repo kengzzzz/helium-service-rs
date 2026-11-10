@@ -4,7 +4,7 @@ use url::Url;
 
 use crate::error::ServiceError;
 
-pub(crate) const VERSION_HELIUM: &str = "1.75.0";
+pub(crate) const VERSION_HELIUM: &str = "1.75.4";
 pub(crate) const VERSION_VANILLA: &str = "1.74.0";
 pub(crate) const CSUM_HELIUM: &str =
     "94d3de3dfccfe953be535961e4108773c5f5797291d69de07f8f1f831a361656";
