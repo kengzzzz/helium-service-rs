@@ -29,6 +29,9 @@ pub async fn run() -> Result<(), String> {
     let ubo_service = UboService::new(ubo_config);
     ubo_service.spawn_cache_cleanup();
     ubo_service.spawn_stats_logger();
+    ubo_service.spawn_pin_refresh();
+    let bangs_service = bangs::BangsService::default();
+    bangs_service.spawn_refresh();
 
     let extension_proxy_config = Arc::new(ExtensionProxyConfig::from_env()?);
     let extension_proxy_service = ExtensionProxyService::new(extension_proxy_config);
@@ -44,7 +47,12 @@ pub async fn run() -> Result<(), String> {
 
     axum::serve(
         listener,
-        app_with_dictionary(ubo_service, extension_proxy_service, dictionary_service),
+        app_with_dictionary(
+            ubo_service,
+            extension_proxy_service,
+            dictionary_service,
+            bangs_service,
+        ),
     )
     .await
     .map_err(|err| format!("server error: {err}"))
@@ -55,6 +63,7 @@ pub fn app(ubo_service: UboService, extension_proxy_service: ExtensionProxyServi
         ubo_service,
         extension_proxy_service,
         dict::DictionaryService::default(),
+        bangs::BangsService::default(),
     )
 }
 
@@ -62,12 +71,14 @@ fn app_with_dictionary(
     ubo_service: UboService,
     extension_proxy_service: ExtensionProxyService,
     dictionary_service: dict::DictionaryService,
+    bangs_service: bangs::BangsService,
 ) -> Router {
     let readiness_ubo = ubo_service.clone();
     let readiness_dictionary = dictionary_service.clone();
     Router::new()
         .merge(compat::app())
         .merge(dict::app(dictionary_service))
+        .merge(bangs::app(bangs_service))
         .route("/healthz", get(no_content))
         .route(
             "/readyz",
@@ -84,7 +95,6 @@ fn app_with_dictionary(
             }),
         )
         .route("/connectivitycheck", get(no_content))
-        .route("/bangs.json", get(bangs::get).head(bangs::head))
         .merge(extension_proxy::chrome_components_app(
             extension_proxy_service.clone(),
         ))
@@ -485,6 +495,7 @@ mod tests {
             ubo.clone(),
             test_extension_proxy_service(),
             dictionary.clone(),
+            crate::bangs::BangsService::default(),
         );
 
         let fresh = router

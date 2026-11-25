@@ -9,6 +9,7 @@ use crate::error::ServiceError;
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const METADATA_READ_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(120);
+pub(crate) const REFRESH_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
 pub(crate) fn metadata_client() -> Result<Client, String> {
     client(CONNECT_TIMEOUT, METADATA_READ_TIMEOUT)

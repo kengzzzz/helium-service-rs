@@ -47,6 +47,18 @@ pub(crate) fn checksum_drift(category: &'static str) {
     );
 }
 
+pub(crate) fn refresh(component: &'static str, state: &'static str, details: serde_json::Value) {
+    let mut event = json!({
+        "event": "upstream_refresh",
+        "component": component,
+        "state": state,
+    });
+    if let (Some(event), serde_json::Value::Object(details)) = (event.as_object_mut(), details) {
+        event.extend(details);
+    }
+    eprintln!("{event}");
+}
+
 pub(crate) fn upstream_failure_count() -> u64 {
     UPSTREAM_FAILURES.load(Ordering::Relaxed)
 }

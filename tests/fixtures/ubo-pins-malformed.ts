@@ -1,0 +1,4 @@
+const VERSION_HELIUM = '../main';
+const VERSION_VANILLA = '1.76.4';
+const CSUM_HELIUM = '07fbdf20';
+const CSUM_VANILLA = 'e994253fe9987f987149bec99bf366e1e3636f166e6acf444bfe0702fc15cfcc';

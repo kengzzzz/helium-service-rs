@@ -11,6 +11,25 @@ A lightweight Rust backend that supports the [Helium browser](https://github.com
 - **Dictionary mirror** (`/dict`) — prepares Chromium Hunspell dictionaries during startup and serves the pre-gzipped mirror like the community nginx route.
 - **Health checks** — `/healthz` is a cheap liveness check, `/readyz` gates traffic until uBO assets and the browser-compatible dictionary are active, and `/connectivitycheck` is the browser probe.
 
+## Upstream tracking
+
+The uBO asset pins (tag + `assets.json` SHA-256) and `bangs.json` follow
+[imputnet/helium-services](https://github.com/imputnet/helium-services) at
+runtime, so routine upstream bumps need no code change or redeploy:
+
+- At startup and every 6 hours the service reads `svc/ubo/lib/assets-info.ts`.
+  A new pin is adopted only after the tagged `assets.json` downloads and matches
+  the published checksum; otherwise the last good manifest keeps being served.
+  Filter routes from earlier manifests stay valid for clients that cached them.
+- `bangs.json` is re-fetched on the same schedule and swapped in (with a new
+  ETag) only when it is well-formed.
+- The pins in `src/config.rs` and `assets/bangs.json` are compiled-in fallbacks
+  used until the first successful refresh, or when GitHub is unreachable. They
+  don't need to track upstream closely.
+
+Refresh outcomes are logged as `upstream_refresh` JSON events. Setting
+`UBO_ASSETS_JSON_URL`/`UBO_ASSETS_JSON_SHA256` disables pin tracking.
+
 ## Requirements
 
 - Rust 1.96+ (edition 2024)
@@ -65,11 +84,10 @@ cargo test
 ```
 
 Pull requests also run formatting and Clippy gates. A weekly read-only workflow
-checks the pinned uBO metadata, generated bangs, and dictionary filename against
-their upstream sources.
-
-Hardening rationale and acceptance criteria are recorded in
-[IMPROVEMENTS.md](IMPROVEMENTS.md).
+checks that upstream uBO pins are parseable and match their tagged
+`assets.json`, that upstream bangs are well-formed, and that the pinned
+dictionary archive still contains the required file. It prints a note (not a
+failure) when the compiled-in fallbacks lag upstream.
 
 ## License
 

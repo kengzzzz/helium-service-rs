@@ -2,12 +2,14 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
+use url::Url;
 
 use crate::{
     cache::{CacheOptions, CachedItem},
     error::ServiceError,
     ubo::{
         UboService,
+        pins::UboPins,
         tags::{sha256_hex, sha256_u32_words},
         urls::{filename_for_source, is_valid_http_url, join_url, posix_dirname},
     },
@@ -16,34 +18,64 @@ use crate::{
 
 const ASSETS_JSON_LIMIT: usize = 4 * 1024 * 1024;
 
-pub(super) async fn handle_assets(service: &UboService) -> Result<CachedItem, ServiceError> {
+pub(super) fn cache_key(checksum: &str) -> String {
+    format!("assets.json:{checksum}")
+}
+
+fn cache_options() -> CacheOptions {
+    CacheOptions {
+        content_type: "application/json; charset=utf-8".to_string(),
+        expiry: None,
+    }
+}
+
+pub(super) async fn handle_assets(
+    service: &UboService,
+    pins: &UboPins,
+) -> Result<CachedItem, ServiceError> {
+    let (url, expected_checksum) = service
+        .config
+        .assets_source(pins, &service.raw_github_base)?;
     let service = service.clone();
     let cache = service.cache.clone();
     cache
         .materialize(
-            "assets.json".to_string(),
-            CacheOptions {
-                content_type: "application/json; charset=utf-8".to_string(),
-                expiry: None,
-            },
-            move || async move { service.prepare_asset_string().await },
+            cache_key(&expected_checksum),
+            cache_options(),
+            move || async move { service.prepare_asset_string(url, &expected_checksum).await },
         )
         .await
 }
 
-impl UboService {
-    async fn prepare_asset_string(&self) -> Result<String, ServiceError> {
-        let response = checked_response(
-            self.client.get(self.config.assets_url()?).send().await,
-            "ubo_assets",
-        )
+pub(super) async fn reload_assets(
+    service: &UboService,
+    pins: &UboPins,
+) -> Result<(), ServiceError> {
+    let (url, expected_checksum) = service
+        .config
+        .assets_source(pins, &service.raw_github_base)?;
+    let manifest = service
+        .prepare_asset_string(url, &expected_checksum)
         .await?;
+    service
+        .cache
+        .insert(cache_key(&expected_checksum), &cache_options(), manifest)
+        .await
+}
+
+impl UboService {
+    async fn prepare_asset_string(
+        &self,
+        url: Url,
+        expected_checksum: &str,
+    ) -> Result<String, ServiceError> {
+        let response = checked_response(self.client.get(url).send().await, "ubo_assets").await?;
         let asset_list = read_limited(response, ASSETS_JSON_LIMIT, "ubo_assets").await?;
         let asset_list = String::from_utf8(asset_list.to_vec())
             .map_err(|_| ServiceError::bad_gateway("ubo_assets", "invalid_text"))?;
 
         let checksum = sha256_hex(asset_list.as_bytes());
-        if checksum != self.config.file_checksum()? {
+        if checksum != expected_checksum {
             crate::observability::checksum_drift("ubo_assets");
             return Err(ServiceError::bad_request(format!(
                 "checksum does not match: {checksum}"
@@ -122,7 +154,11 @@ impl UboService {
             asset_urls.insert(key, source_urls);
         }
 
-        self.allowlist.add_entries("assets.json", asset_urls).await;
+        // Keyed per manifest so filter routes from a superseded manifest stay valid for
+        // clients that still hold it.
+        self.allowlist
+            .add_entries(&cache_key(expected_checksum), asset_urls)
+            .await;
         to_pretty_json_4(&Value::Object(manifest)).map_err(ServiceError::internal)
     }
 }

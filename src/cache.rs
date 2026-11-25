@@ -101,6 +101,21 @@ impl Cache {
         future.await
     }
 
+    pub(crate) async fn insert(
+        &self,
+        key: String,
+        options: &CacheOptions,
+        value: String,
+    ) -> Result<(), ServiceError> {
+        let item = build_cached_item(value, options).await?;
+        self.store_positive(key, item, options.expiry).await;
+        Ok(())
+    }
+
+    pub(crate) async fn remove(&self, key: &str) {
+        self.entries.lock().await.remove(key);
+    }
+
     pub(crate) fn counts(&self) -> (u64, u64) {
         (
             self.hits.load(Ordering::Relaxed),

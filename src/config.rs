@@ -2,14 +2,17 @@ use std::env;
 
 use url::Url;
 
-use crate::error::ServiceError;
+use crate::{
+    error::ServiceError,
+    ubo::pins::{UboPins, assets_json_url},
+};
 
-pub(crate) const VERSION_HELIUM: &str = "1.75.4";
-pub(crate) const VERSION_VANILLA: &str = "1.74.0";
+pub(crate) const VERSION_HELIUM: &str = "1.76.4";
+pub(crate) const VERSION_VANILLA: &str = "1.76.4";
 pub(crate) const CSUM_HELIUM: &str =
-    "94d3de3dfccfe953be535961e4108773c5f5797291d69de07f8f1f831a361656";
+    "07fbdf20c9c1f5212ad6c55d2d7aea1980f4d093fc33e57bf019744dd9694dac";
 pub(crate) const CSUM_VANILLA: &str =
-    "61488d15d26dfb7a8c73e8e2692ebf636300eb4fb6b98bc8356e317631487996";
+    "e994253fe9987f987149bec99bf366e1e3636f166e6acf444bfe0702fc15cfcc";
 const DEFAULT_BIND_ADDR: &str = "0.0.0.0:8000";
 const DEFAULT_HEALTHCHECK_URL: &str = "http://127.0.0.1:8000/readyz";
 
@@ -65,36 +68,24 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn assets_url(&self) -> Result<Url, ServiceError> {
-        if let Some(url) = &self.custom_assets_url {
-            return Ok(url.clone());
-        }
-
-        let repo = if self.use_helium_assets {
-            "imputnet/uBlock"
-        } else {
-            "gorhill/uBlock"
-        };
-        let version = if self.use_helium_assets {
-            VERSION_HELIUM
-        } else {
-            VERSION_VANILLA
-        };
-
-        Url::parse(&format!(
-            "https://raw.githubusercontent.com/{repo}/refs/tags/{version}/assets/assets.json"
-        ))
-        .map_err(ServiceError::internal)
+    pub(crate) fn uses_custom_assets(&self) -> bool {
+        self.custom_assets_url.is_some()
     }
 
-    pub(crate) fn file_checksum(&self) -> Result<String, ServiceError> {
-        Ok(self.custom_assets_checksum.clone().unwrap_or_else(|| {
-            if self.use_helium_assets {
-                CSUM_HELIUM.to_string()
-            } else {
-                CSUM_VANILLA.to_string()
-            }
-        }))
+    pub(crate) fn assets_source(
+        &self,
+        pins: &UboPins,
+        raw_base: &str,
+    ) -> Result<(Url, String), ServiceError> {
+        if let (Some(url), Some(checksum)) = (&self.custom_assets_url, &self.custom_assets_checksum)
+        {
+            return Ok((url.clone(), checksum.clone()));
+        }
+
+        let (repo, version, checksum) = pins.assets(self.use_helium_assets);
+        let url = Url::parse(&assets_json_url(raw_base, repo, version))
+            .map_err(ServiceError::internal)?;
+        Ok((url, checksum.to_string()))
     }
 }
 
@@ -125,6 +116,7 @@ fn env_string(name: &str, default: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ubo::pins::RAW_GITHUB_BASE;
 
     #[test]
     fn config_rejects_partial_custom_assets() {
@@ -139,7 +131,8 @@ mod tests {
     }
 
     #[test]
-    fn built_in_assets_match_current_ubo_release() {
+    fn built_in_assets_follow_active_pins() {
+        let pins = UboPins::built_in();
         for (use_helium_assets, repo, version, checksum) in [
             (true, "imputnet/uBlock", VERSION_HELIUM, CSUM_HELIUM),
             (false, "gorhill/uBlock", VERSION_VANILLA, CSUM_VANILLA),
@@ -151,13 +144,14 @@ mod tests {
                 custom_assets_checksum: None,
             };
 
+            let (url, actual_checksum) = config.assets_source(&pins, RAW_GITHUB_BASE).unwrap();
             assert_eq!(
-                config.assets_url().unwrap().as_str(),
+                url.as_str(),
                 format!(
                     "https://raw.githubusercontent.com/{repo}/refs/tags/{version}/assets/assets.json"
                 )
             );
-            assert_eq!(config.file_checksum().unwrap(), checksum);
+            assert_eq!(actual_checksum, checksum);
         }
     }
 }

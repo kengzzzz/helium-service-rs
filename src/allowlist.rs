@@ -26,8 +26,10 @@ impl Allowlist {
             .parents
             .insert(parent.to_string(), entries.keys().cloned().collect());
         for (path, urls) in entries {
-            if inner.paths.contains_key(&path) {
-                eprintln!("WARN: urls are already defined for {path}, skipping");
+            if let Some(existing) = inner.paths.get(&path) {
+                if *existing != urls {
+                    eprintln!("WARN: urls are already defined for {path}, skipping");
+                }
                 continue;
             }
             inner.paths.insert(path, urls);
